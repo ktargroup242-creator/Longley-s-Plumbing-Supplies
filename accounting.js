@@ -30,7 +30,8 @@
     { name: "Other expenses", kind: "expense", vat: "added" }
   ];
   const catOf = (n) => CATS.find((c) => c.name === n) || CATS[CATS.length - 1];
-  const A = { tab: "overview", preset: "lastqtr", from: "", to: "", fMonth: "", fCat: "", fUnpaid: false };
+  const A = { tab: "overview", preset: "lastqtr", from: "", to: "", fMonth: "", fCat: "", fUnpaid: false, fVoid: false };
+  const live = (b) => !b.voidedAt; // a bill is voided, never deleted
   const sum = (arr, f) => r2(arr.reduce((t, x) => t + f(x), 0));
   const ymd = (d) => d.toLocaleDateString("en-CA");
   const niceDate = (s) => new Date(s + "T12:00:00").toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
@@ -52,7 +53,7 @@
   function applyPreset() { if (A.preset !== "custom") [A.from, A.to] = presetDates(A.preset); }
 
   // ---------- the numbers ----------
-  function billsIn(from, to) { return (state.bills || []).filter((b) => b.date >= from && b.date <= to); }
+  function billsIn(from, to) { return (state.bills || []).filter((b) => live(b) && b.date >= from && b.date <= to); }
   function salesFigures(from, to) {
     const f = repFacts(from, to);
     const std = sum(f.filter((x) => !x.exempt), (x) => x.ex), exm = sum(f.filter((x) => x.exempt), (x) => x.ex);
@@ -118,7 +119,7 @@
   // ---------- screens ----------
   function overview() {
     const p = pnl(A.from, A.to), v = vatReturn(A.from, A.to);
-    const unpaid = (state.bills || []).filter((b) => !b.paidOn);
+    const unpaid = (state.bills || []).filter((b) => live(b) && !b.paidOn);
     const now = new Date(), months = [];
     for (let i = 5; i >= 0; i--) {
       const a = new Date(now.getFullYear(), now.getMonth() - i, 1), b = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
@@ -159,6 +160,8 @@
     if (!di.ended) warn.push("This period has not finished yet, so the figures can still change.");
     if (!v.billCount) warn.push("No bills are recorded for this period. If you bought stock or paid running costs, add them in Bills, or the VAT to pay will be too high.");
     if (v.unclaimedN) warn.push(`${v.unclaimedN} bill${v.unclaimedN === 1 ? "" : "s"} with $${money(v.unclaimed)} of VAT are not being claimed because you do not have the supplier's VAT invoice.`);
+    const custOwe = window.Acct ? Acct.owedAsOf(A.to) : 0;
+    if (custOwe > 0.004) warn.push(`Customers still owe $${money(custOwe)} on account at the end of this period. Sales on account are counted on the day of the sale. Under the cash scheme the VAT on an unpaid account sale may belong to the period it is paid, so ask your accountant.`);
     warn.push("Layaways count as a sale on the day they are completed. Returns and voids are taken off on the day they happened.");
     const hist = (state.vatFilings || []).slice().sort((a, b) => (a.to < b.to ? 1 : -1));
     return `${periodBar(`<button id="acPrint" class="ghost" type="button">Print / Save as PDF</button><button id="acCsv" class="ghost" type="button">Download CSV</button>`)}
@@ -187,7 +190,7 @@
   }
 
   function billRows() {
-    return (state.bills || []).filter((b) => (!A.fMonth || b.date.slice(0, 7) === A.fMonth) && (!A.fCat || b.cat === A.fCat) && (!A.fUnpaid || !b.paidOn)).sort((a, b) => (a.date < b.date ? 1 : -1));
+    return (state.bills || []).filter((b) => (A.fVoid || live(b)) && (!A.fMonth || b.date.slice(0, 7) === A.fMonth) && (!A.fCat || b.cat === A.fCat) && (!A.fUnpaid || !b.paidOn)).sort((a, b) => (a.date < b.date ? 1 : -1));
   }
   function billsTab() {
     const rows = billRows();
@@ -196,14 +199,34 @@
       <select id="acFMonth"><option value="">All months</option>${months.map((m) => `<option value="${m}"${A.fMonth === m ? " selected" : ""}>${m}</option>`).join("")}</select>
       <select id="acFCat"><option value="">All types</option>${CATS.map((c) => `<option${A.fCat === c.name ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       <label><input id="acFUnpaid" type="checkbox"${A.fUnpaid ? " checked" : ""}> Not paid yet</label>
+      <label><input id="acFVoid" type="checkbox"${A.fVoid ? " checked" : ""}> Show voided</label>
       <button id="acBillCsv" class="ghost" type="button">Download CSV</button></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Invoice</th><th>Type</th><th class="num">Before VAT</th><th class="num">VAT</th><th class="num">Total</th><th>Paid</th><th></th></tr></thead><tbody>
-      ${rows.slice(0, 300).map((b) => `<tr><td>${esc(b.date)}</td><td>${esc(b.supplier)}</td><td>${esc(b.ref || "")}</td><td>${esc(b.cat)}</td><td class="num">${fm(b.ex)}</td><td class="num">${fm(b.vat)}${b.vat > 0 && !b.claim ? " *" : ""}</td><td class="num">${fm(r2(b.ex + b.vat))}</td>
-        <td>${b.paidOn ? esc(b.paidOn) : `<button type="button" class="link-btn" data-paid="${esc(b.id)}">Mark paid</button>`}</td>
-        <td><button type="button" class="link-btn" data-edit="${esc(b.id)}">Edit</button> <button type="button" class="link-btn danger" data-del="${esc(b.id)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="9" class="more-note">No bills yet. Press "+ Add a bill" and type in each supplier invoice or expense.</td></tr>`}
-      ${rows.length ? `<tr class="total-row"><td colspan="4">Total (${rows.length})</td><td class="num">${fm(sum(rows, (b) => b.ex))}</td><td class="num">${fm(sum(rows, (b) => b.vat))}</td><td class="num">${fm(sum(rows, (b) => b.ex + b.vat))}</td><td colspan="2"></td></tr>` : ""}
+      ${rows.slice(0, 300).map((b) => `<tr${b.voidedAt ? ' style="opacity:.55;text-decoration:line-through"' : ""}><td>${esc(b.date)}</td><td>${esc(b.supplier)}</td><td>${esc(b.ref || "")}</td><td>${esc(b.cat)}</td><td class="num">${fm(b.ex)}</td><td class="num">${fm(b.vat)}${b.vat > 0 && !b.claim ? " *" : ""}</td><td class="num">${fm(r2(b.ex + b.vat))}</td>
+        <td>${b.voidedAt ? "VOID" : b.paidOn ? esc(b.paidOn) : `<button type="button" class="link-btn" data-paid="${esc(b.id)}">Mark paid</button>`}</td>
+        <td>${b.voidedAt ? `<small>${esc(b.voidReason || "")}</small>` : `<button type="button" class="link-btn" data-edit="${esc(b.id)}">Edit</button> <button type="button" class="link-btn danger" data-del="${esc(b.id)}">Void</button>`}</td></tr>`).join("") || `<tr><td colspan="9" class="more-note">No bills yet. Press "+ Add a bill" and type in each supplier invoice or expense.</td></tr>`}
+      ${rows.length ? `<tr class="total-row"><td colspan="4">Total (${rows.filter(live).length})</td><td class="num">${fm(sum(rows.filter(live), (b) => b.ex))}</td><td class="num">${fm(sum(rows.filter(live), (b) => b.vat))}</td><td class="num">${fm(sum(rows.filter(live), (b) => b.ex + b.vat))}</td><td colspan="2"></td></tr>` : ""}
       </tbody></table></div>
       <p class="hint">* VAT not being claimed (no supplier VAT invoice). Keep the paper invoice: the Department can ask for it.</p>`;
+  }
+
+  // Unpaid bills by supplier, aged from the bill date.
+  function owedTab() {
+    const open = (state.bills || []).filter((b) => live(b) && !b.paidOn);
+    const today = ymd(new Date());
+    const age = (b) => Math.round((new Date(today + "T12:00:00") - new Date(b.date + "T12:00:00")) / 86400000);
+    const bucket = (d) => (d <= 30 ? 0 : d <= 60 ? 1 : d <= 90 ? 2 : d <= 120 ? 3 : 4);
+    const by = new Map();
+    open.forEach((b) => {
+      const k = (b.supplier || "?").trim(), row = by.get(k) || { name: k, v: [0, 0, 0, 0, 0] };
+      row.v[bucket(age(b))] = r2(row.v[bucket(age(b))] + b.ex + b.vat);
+      by.set(k, row);
+    });
+    const rows = [...by.values()].sort((a, b) => b.v.reduce((x, y) => x + y, 0) - a.v.reduce((x, y) => x + y, 0));
+    const tot = [0, 1, 2, 3, 4].map((i) => sum(rows, (r) => r.v[i]));
+    return `<h3>Bills owed <small>unpaid supplier bills, aged from the bill date</small></h3>
+      ${tbl(["Supplier", "0-30 days", "31-60", "61-90", "91-120", "Over 120", "Total owed"], rows.map((r) => [r.name, ...r.v, r2(r.v.reduce((x, y) => x + y, 0))]), "tmmmmmm", ["Total", ...tot, r2(tot.reduce((x, y) => x + y, 0))])}
+      <p class="hint">${open.length} unpaid bill${open.length === 1 ? "" : "s"}. Mark a bill paid on the Bills & expenses tab.</p>`;
   }
 
   function billForm(b) {
@@ -246,6 +269,8 @@
       e.preventDefault();
       const { ex, vat } = calc();
       if (!(ex > 0)) return alert("Type the amount of the bill.");
+      const dupRef = f.elements.ref.value.trim().toLowerCase(), dupSup = f.elements.supplier.value.trim().toLowerCase();
+      if (dupRef && (state.bills || []).some((x) => live(x) && (!edit || x.id !== b.id) && (x.ref || "").trim().toLowerCase() === dupRef && (x.supplier || "").trim().toLowerCase() === dupSup)) return alert("That supplier invoice number is already entered. The same invoice cannot be entered twice.");
       const rec = { id: edit ? b.id : "B" + (state.billSeq++), date: f.elements.date.value, supplier: f.elements.supplier.value.trim(), ref: f.elements.ref.value.trim(), cat: f.elements.cat.value, ex, vat, treat: f.elements.treat.value, custom: f.elements.treat.value === "custom" ? r2(f.elements.custom.value) : "", claim: vat > 0 && f.elements.claim.checked, paidOn: f.elements.paidOn.value || "", notes: f.elements.notes.value.trim(), by: who() };
       if (edit) Object.assign(b, rec); else state.bills.push(rec);
       audit(edit ? "bill edited" : "bill added", `${rec.supplier} $${money(ex + vat)} ${rec.date}`);
@@ -296,9 +321,9 @@
     if (!Array.isArray(state.vatFilings)) state.vatFilings = [];
     if (!state.billSeq) state.billSeq = 1001;
     if (!A.from) applyPreset();
-    const tabs = [["overview", "Overview"], ["bills", "Bills & expenses"], ["vat", "VAT return"], ["pnl", "Profit & loss"]];
+    const tabs = [["overview", "Overview"], ["bills", "Bills & expenses"], ["owed", "Bills owed"], ["vat", "VAT return"], ["pnl", "Profit & loss"]];
     r.innerHTML = `<div class="toolbar" id="acTabs">${tabs.map(([k, t]) => `<button type="button" class="ghost${A.tab === k ? " active" : ""}" data-atab="${k}">${t}</button>`).join("")}</div>
-      <div id="acBody">${A.tab === "bills" ? billsTab() : A.tab === "vat" ? vatTab() : A.tab === "pnl" ? pnlTab() : overview()}</div>`;
+      <div id="acBody">${A.tab === "bills" ? billsTab() : A.tab === "owed" ? owedTab() : A.tab === "vat" ? vatTab() : A.tab === "pnl" ? pnlTab() : overview()}</div>`;
   }
 
   document.addEventListener("click", (e) => {
@@ -316,7 +341,14 @@
     const bill = (id) => state.bills.find((x) => x.id === id);
     if (t.dataset.edit) return billForm(bill(t.dataset.edit));
     if (t.dataset.paid) { const b = bill(t.dataset.paid); if (b) { b.paidOn = ymd(new Date()); audit("bill paid", `${b.supplier} $${money(b.ex + b.vat)}`); saveState(); render(); } return; }
-    if (t.dataset.del) { const b = bill(t.dataset.del); if (b && confirm(`Delete the bill from ${b.supplier} for $${money(b.ex + b.vat)}?`)) { state.bills = state.bills.filter((x) => x !== b); audit("bill deleted", `${b.supplier} $${money(b.ex + b.vat)}`); saveState(); render(); } return; }
+    if (t.dataset.del) {
+      const b = bill(t.dataset.del); if (!b) return;
+      const why = prompt(`Void the bill from ${b.supplier} for $${money(b.ex + b.vat)}?\nIt stays on record, marked VOID, and stops counting. Type the reason:`);
+      if (why === null) return;
+      if (!why.trim()) return alert("A reason is needed to void a bill.");
+      b.voidedAt = new Date().toISOString(); b.voidReason = why.trim(); b.voidedBy = who();
+      audit("bill voided", `${b.supplier} $${money(b.ex + b.vat)} ${b.voidReason}`); saveState(); render(); return;
+    }
     if (t.dataset.delfile) { if (confirm("Remove this filing record? Your figures are not changed.")) { state.vatFilings = state.vatFilings.filter((x) => x.id !== t.dataset.delfile); saveState(); render(); } }
   });
   document.addEventListener("change", (e) => {
@@ -327,6 +359,7 @@
     else if (id === "acFMonth") { A.fMonth = e.target.value; render(); }
     else if (id === "acFCat") { A.fCat = e.target.value; render(); }
     else if (id === "acFUnpaid") { A.fUnpaid = e.target.checked; render(); }
+    else if (id === "acFVoid") { A.fVoid = e.target.checked; render(); }
   });
   window.renderAccounting = render;
 })();

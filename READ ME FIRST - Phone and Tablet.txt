@@ -56,7 +56,7 @@ TIPS
 
 FILES
 -----
-index.html, app.js, accounting.js, *-seed.js   the POS itself (same code as the PC version)
+index.html, app.js, accounting.js, accounts.js, *-seed.js   the POS itself (same code as the PC version)
 mobile.css, mobile.js, mobile-shim.js          the phone/tablet layer
 mobile-vault.js                                automatic backup folders + saved copies
 mobile-fixes.js                                "Can't install?" help
@@ -89,3 +89,43 @@ GITHUB PAGES NOTES
   costs public, use a private repository (Pages from private repos needs a paid plan), or host it on Cloudflare Pages / Netlify with a password.
   Sales and customers are never in the repository; they stay on each device.
 * Sales and backups belong to the address (for example yourname.github.io). Open the POS from the same address every time.
+
+CUSTOMER ACCOUNTS AND ACCOUNTING UPDATE
+---------------------------------------
+Same customer-account and accounting features as the PC multi-register version. Everything is kept on this device and is
+included in the backup file. Open the app twice after updating so the new files load.
+
+Customer charge accounts, store credit and price levels
+* One ledger per customer. Every movement is a new line that is never edited or deleted (a mistake is fixed by another line):
+  sale on account, payment, return, void, store credit, credit paid out, adjustment. Above zero = what they owe;
+  below zero = store credit, which is used first on the next account sale.
+* Opening an account (manager): Customers > Account > Account terms. Allow charging, credit limit, payment terms in days,
+  price level. An account that still owes cannot be closed. Walk-in cannot have an account.
+* At the register: Cash, Card, Split, Cheque, Transfer (cheque and transfer need a reference, printed on the receipt) and
+  On account (greyed out unless the picked customer has room; the note shows what they owe against their limit).
+  An account receipt shows the balance after the sale, the due date and a signature line.
+* Take a payment (anyone signed in): Customers > Account > Take payment, by Cash, Card, Cheque or Transfer, with a printed
+  receipt. Paying more than is owed asks whether to keep the extra as store credit. Cash payments count in the Drawer and the
+  end-of-day report; cheques, transfers and sales on account have their own lines.
+* Returns and voids of an account sale take the money off the account. On any sale to a named customer, a return can be kept
+  as store credit instead of refunded. A manager can pay credit out as money (cash comes out of the drawer).
+* Accounts (new menu item, managers): who owes what, aged 1-30 / 31-60 / 61-90 / over 90 days late, and store credit held.
+  A customer's statement (opening balance, every line with a running balance, closing balance, ageing) prints on letter paper.
+  "What they bought" shows spend after returns, visits, average sale, last visit and most-bought items.
+* Price levels (Accounts screen, managers): named levels such as "Contractor 15%", each optionally "never below cost".
+  The register prices that customer's lines at the level price when they are picked. A price typed by hand is left alone.
+* Not included on purpose: gift cards, reminder texts, blocking sales to overdue customers (the Accounts list shows them),
+  invoice-by-invoice allocation (payments go to the oldest charges first), splitting one sale between account and cash,
+  taking an account payment on a layaway. VAT on an account sale is counted on the day of the sale, and the VAT worksheet warns when
+  customers still owe money at the end of the period (under the cash scheme, ask the accountant).
+* The phone keeps its own accounts. They do not sync with the PC. Moving a customer's account between devices means
+  exporting and importing the backup, which replaces everything on the receiving device.
+
+Accounting
+* Stock > Receive: "Create the supplier bill with this delivery" (ticked by default) makes the bill in Accounting at the same
+  moment as the stock goes up: the lines at cost plus any freight, plus the VAT on the invoice, optionally marked paid today.
+  If the bill cannot be saved (the same supplier invoice number is already entered) the delivery is refused and stock does not
+  change. Untick the box if you already entered the bill by hand.
+* Accounting > Bills owed: unpaid bills by supplier, aged 0-30 / 31-60 / 61-90 / 91-120 / over 120 days from the bill date.
+* Bills are now voided, never deleted. A reason is required; the bill stays on record marked VOID and stops counting
+  ("Show voided" lists them). The same supplier invoice number cannot be entered twice while the first is active.

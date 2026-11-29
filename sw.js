@@ -1,7 +1,7 @@
 // Keeps the POS working with no internet after the first visit.
-const CACHE = "longleys-pos-mobile-v5";
+const CACHE = "longleys-pos-mobile-v6";
 const FILES = ["./", "index.html", "styles.css", "mobile.css", "mobile-shim.js", "mobile.js", "mobile-vault.js", "mobile-fixes.js", "app.js",
-  "accounting.js", "inventory-seed.js", "customers-seed.js", "manifest.webmanifest", "icon.png", "icon-192.png",
+  "accounting.js", "accounts.js", "inventory-seed.js", "customers-seed.js", "manifest.webmanifest", "icon.png", "icon-192.png",
   "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"];
 self.addEventListener("install", (e) => {
   // Add files one by one: a single failed file must not stop the app from installing.

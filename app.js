@@ -165,7 +165,10 @@ function loadState() {
         layawayPolicy: { depositPct: 20, termDays: 60, cancelFeePct: 10, ...(parsed.layawayPolicy || {}) },
         bills: Array.isArray(parsed.bills) ? parsed.bills : [],
         billSeq: parsed.billSeq || 1001,
-        vatFilings: Array.isArray(parsed.vatFilings) ? parsed.vatFilings : []
+        vatFilings: Array.isArray(parsed.vatFilings) ? parsed.vatFilings : [],
+        ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
+        ledgerSeq: parsed.ledgerSeq || 1000,
+        priceLevels: Array.isArray(parsed.priceLevels) ? parsed.priceLevels : []
       };
     }
   } catch (err) {
@@ -193,7 +196,10 @@ function loadState() {
     layawayPolicy: { depositPct: 20, termDays: 60, cancelFeePct: 10 },
     bills: [],
     billSeq: 1001,
-    vatFilings: []
+    vatFilings: [],
+    ledger: [],
+    ledgerSeq: 1000,
+    priceLevels: []
   };
 }
 
@@ -221,6 +227,9 @@ function snapshotState() {
     bills: state.bills,
     billSeq: state.billSeq,
     vatFilings: state.vatFilings,
+    ledger: state.ledger,
+    ledgerSeq: state.ledgerSeq,
+    priceLevels: state.priceLevels,
     savedAt: Date.now()
   };
 }
@@ -477,8 +486,10 @@ function renderCustomers() {
       <td>${esc(c.phone || "—")}</td>
       <td>${esc(c.bin || "—")}</td>
       <td>${esc(c.notes || "")}</td>
+      <td>${window.Acct ? Acct.balanceCell(c.id) : ""}</td>
       <td>
         <button type="button" class="link-btn" data-use-cust="${esc(c.id)}">Use</button>
+        ${c.id !== "c1" ? `<button type="button" class="link-btn" data-acct-cust="${esc(c.id)}">Account</button>` : ""}
         <button type="button" class="link-btn" data-edit-cust="${esc(c.id)}">Edit</button>
       </td>
     </tr>
@@ -490,6 +501,7 @@ function addToCart(product, qty = 1) {
   const nextQty = (existing ? existing.qty : 0) + qty;
   if (existing) existing.qty = nextQty;
   else cart.items.push({ sku: product.sku, name: product.name, price: product.price, listPrice: product.price, qty, exempt: false, unit: product.unit || "", desc: product.desc || "", cost: product.cost || 0, cat: product.category });
+  if (!existing && window.Acct) Acct.priceLine(cart.items[cart.items.length - 1]);
   renderCart();
 }
 
@@ -518,6 +530,7 @@ function switchView(name) {
     drawer: ["Cash Drawer", "Open, count and close the drawer"],
     reports: ["End of Day Report", "Sales, VAT, and cash totals for a day"],
     accounting: ["Accounting", "Bills, VAT return and profit for the Inland Revenue"],
+    accounts: ["Customer Accounts", "Who owes what, store credit and price levels"],
     labels: ["Barcode Labels", "Print shelf labels with scannable barcodes"]
   };
   const [title, sub] = titles[name];
@@ -533,6 +546,7 @@ function switchView(name) {
   if (name === "layaway") renderLayaway();
   if (name === "reports") renderReportsView();
   if (name === "accounting") renderAccounting();
+  if (name === "accounts" && window.renderAccounts) renderAccounts();
   if (name === "labels") renderLabels();
 }
 
@@ -746,7 +760,7 @@ function customerForm(customer, assignToSale = false) {
       cart.customerId = next.id;
       cart.bin = next.bin || cart.bin;
       els.customerBin.value = cart.bin;
-      renderCart();
+      if (window.Acct) Acct.reprice(); else renderCart();
     }
   };
 }
@@ -780,7 +794,7 @@ function pickCustomer() {
     cart.bin = cust.bin || cart.bin;
     els.customerBin.value = cart.bin;
     closeModal();
-    renderCart();
+    if (window.Acct) Acct.reprice(); else renderCart();
   };
   document.getElementById("pickCustSearch").oninput = draw;
   document.getElementById("pickNewCust").onclick = () => customerForm(null, true);
@@ -821,6 +835,7 @@ function receiptHTML(sale) {
     ${sale.discount ? `<div class="row"><span>Discount</span><span>-$${money(sale.discount)}</span></div><div class="row tiny"><span>VAT included after discount</span><span>$${money(netVat(sale))}</span></div>` : ""}
     <div class="row bold"><span>TOTAL BSD</span><span>$${money(sale.total)}</span></div>
     ${payRowsHTML(sale)}
+    ${window.Acct ? Acct.receiptExtra(sale) : ""}
     <div class="bin-box">
       <div class="bin-label">Bahamas Identification Number (BIN)</div>
       <div class="bin-value">${binDisplay}</div>
@@ -919,7 +934,7 @@ async function openDrawer(loud) {
   }
 }
 
-function completeSale(tender, tendered, cardAmount = 0) {
+function completeSale(tender, tendered, cardAmount = 0, ref = "") {
   if (!currentShift()) { closeModal(); switchView("drawer"); return alert("Open the cash drawer first, then take the payment again."); }
   const t = cartTotals();
   if (!session) return alert("Please sign in first.");
@@ -943,6 +958,13 @@ function completeSale(tender, tendered, cardAmount = 0) {
   } else if (tender === "Cash") {
     if (!(paid >= t.total)) return alert("Cash tendered is less than the amount due.");
     payments = [{ method: "Cash", amount: t.total, tendered: r2(paid), change: r2(paid - t.total) }];
+  } else if (tender === "Cheque" || tender === "Transfer") {
+    if (!ref) return alert("Type the cheque number or transfer reference.");
+    payments = [{ method: tender, amount: t.total, reference: ref }];
+  } else if (tender === "On account") {
+    const ck = window.Acct ? Acct.canCharge(cart.customerId, t.total) : { ok: false, msg: "Accounts are not available." };
+    if (!ck.ok) return alert(ck.msg);
+    payments = [{ method: "On account", amount: t.total }];
   } else {
     payments = [{ method: "Card", amount: t.total }];
   }
@@ -975,6 +997,7 @@ function completeSale(tender, tendered, cardAmount = 0) {
     if (qq) { qq.status = "converted"; qq.receiptNo = sale.receiptNo; }
   }
   state.sales.push(sale);
+  if (tender === "On account") Acct.postCharge(sale);
   if (sale.discount) audit("discount", `${sale.receiptNo} $${money(sale.discount)}`);
   sale.items.forEach((line) => {
     const list = listPriceOf(line);
@@ -1027,7 +1050,11 @@ function openPay() {
       <button type="button" class="primary" id="payCash">Cash</button>
       <button type="button" class="primary" id="payCard">Card</button>
       <button type="button" class="ghost" id="paySplit">Split</button>
+      <button type="button" class="ghost" id="payCheque">Cheque</button>
+      <button type="button" class="ghost" id="payTransfer">Transfer</button>
+      <button type="button" class="ghost" id="payAcct">On account</button>
     </div>
+    <p class="hint" id="acctNote"></p>
     <div id="splitBox" class="hidden">
       <label>Card amount<input id="splitCard" type="number" min="0.01" step="0.01" /></label>
       <div class="change-due" id="splitDue">Cash due $${money(t.total)}</div>
@@ -1061,6 +1088,14 @@ function openPay() {
   document.getElementById("modalCancel").onclick = closeModal;
   document.getElementById("payCash").onclick = () => completeSale("Cash", cashIn.value);
   document.getElementById("payCard").onclick = () => completeSale("Card", t.total);
+  const askRef = (kind, label) => () => { const r = prompt(label); if (r === null) return; if (!r.trim()) return alert("A reference is required."); completeSale(kind, t.total, 0, r.trim()); };
+  document.getElementById("payCheque").onclick = askRef("Cheque", "Cheque number:");
+  document.getElementById("payTransfer").onclick = askRef("Transfer", "Transfer reference:");
+  const ck = window.Acct ? Acct.canCharge(cart.customerId, t.total) : { ok: false, msg: "" };
+  const acctBtn = document.getElementById("payAcct");
+  acctBtn.disabled = !ck.ok;
+  if (cart.customerId !== "c1" || !ck.ok) document.getElementById("acctNote").textContent = ck.msg;
+  acctBtn.onclick = () => completeSale("On account", t.total);
   const sc = document.getElementById("splitCard"), si = document.getElementById("splitCashIn");
   const upd = () => {
     const due = Math.max(0, r2(t.total - (Number(sc.value) || 0)));
@@ -1336,7 +1371,7 @@ document.getElementById("customersBody").addEventListener("click", (e) => {
     const cust = currentCustomer();
     els.customerBin.value = cust.bin || "";
     switchView("register");
-    renderCart();
+    if (window.Acct) Acct.reprice(); else renderCart();
   }
   if (editId) customerForm(state.customers.find((c) => c.id === editId));
 });
@@ -1404,7 +1439,7 @@ function applyRole() {
   document.querySelectorAll("[data-role='manager']").forEach((b) => b.classList.toggle("hidden", !isManager()));
   els.cashierName.textContent = session ? session.name : "—";
   const active = document.querySelector(".view.active");
-  if (active && !isManager() && ["view-inventory", "view-settings", "view-reports", "view-labels", "view-stock"].includes(active.id)) switchView("register");
+  if (active && !isManager() && ["view-inventory", "view-settings", "view-reports", "view-labels", "view-stock", "view-accounts"].includes(active.id)) switchView("register");
 }
 
 function showLogin() {
@@ -1534,6 +1569,7 @@ document.getElementById("salesBody").addEventListener("click", (e) => {
     if (p && !p.noTrack) p.stock = r3(p.stock + line.qty);
   });
   s.voided = true; s.voidReason = reason.trim(); s.voidedBy = session.name; s.voidedAt = new Date().toISOString();
+  if (window.Acct) Acct.onVoid(s);
   audit("void", `${no} $${money(s.total)} ${s.voidReason}`);
   saveState(); renderSales(); renderProducts();
 });
@@ -1578,12 +1614,14 @@ function reportData(day) {
   sales.forEach((s) => s.items.forEach((i) => { items[i.name] = (items[i.name] || 0) + i.qty; }));
   refunds.forEach((r) => r.lines.forEach((i) => { items[i.name] = (items[i.name] || 0) - i.qty; }));
   const top = Object.entries(items).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const AC = window.Acct ? Acct.dayTotals(day) : { cash: 0, card: 0, cheque: 0, transfer: 0, received: 0 };
   return {
+    chequeTotal: r2(payTot("Cheque") + AC.cheque), transferTotal: r2(payTot("Transfer") + AC.transfer), acctSales: payTot("On account"), acctSalesCount: payCnt("On account"), acctReceived: AC.received,
     count: sales.length,
     subtotal: r2(sales.reduce((a, x) => a + netEx(x), 0) - sum(refunds, "exVat")), vat: r2(sales.reduce((a, x) => a + netVat(x), 0) - sum(refunds, "vat")),
     discount: sum(sales, "discount"), total: r2(sum(sales, "total") - sum(refunds, "refund")),
-    cashTotal: payTot("Cash"), cashCount: payCnt("Cash"),
-    cardTotal: payTot("Card"), cardCount: payCnt("Card"),
+    cashTotal: r2(payTot("Cash") + AC.cash), cashCount: payCnt("Cash"),
+    cardTotal: r2(payTot("Card") + AC.card), cardCount: payCnt("Card"),
     retCount: rets.length, retTotal: sum(rets, "refund"), voids: voids.length, voidTotal: sum(voids, "refund"), layInTotal: r2(layIn().reduce((a, p) => a + p.amount, 0)), layInCount: layIn().length, layOutTotal: r2(layOut().reduce((a, p) => a + p.amount, 0)), layOwing: r2(state.layaways.filter((l) => l.status === "open").reduce((a, l) => a + layBal(l), 0)), top
   };
 }
@@ -1597,7 +1635,7 @@ function renderReport() {
     <div class="report-grid">
       ${cell("Sales", d.count)}${cell("Net sales ex VAT", "$" + money(d.subtotal))}${cell("Net VAT collected", "$" + money(d.vat))}
       ${cell("Discounts given (incl VAT)", "$" + money(d.discount))}${cell("Net total sales", "$" + money(d.total))}
-      ${cell(`Cash expected (${d.cashCount} sales)`, "$" + money(d.cashTotal))}${cell(`Card (${d.cardCount})`, "$" + money(d.cardTotal))}
+      ${cell(`Cash expected (${d.cashCount} sales)`, "$" + money(d.cashTotal))}${cell(`Card (${d.cardCount})`, "$" + money(d.cardTotal))}${d.chequeTotal ? cell("Cheques", "$" + money(d.chequeTotal)) : ""}${d.transferTotal ? cell("Transfers", "$" + money(d.transferTotal)) : ""}${d.acctSalesCount ? cell(`Sales on account (${d.acctSalesCount}), not money received`, "$" + money(d.acctSales)) : ""}${d.acctReceived ? cell("Account payments received (all methods)", "$" + money(d.acctReceived)) : ""}
       ${cell(`Returns (${d.retCount})`, "-$" + money(d.retTotal))}${cell(`Voids (${d.voids})`, "-$" + money(d.voidTotal))}${cell(`Layaway payments in (${d.layInCount})`, "$" + money(d.layInTotal))}${cell("Layaway refunds", "-$" + money(d.layOutTotal))}${cell("Layaway still owing (all)", "$" + money(d.layOwing))}
     </div>
     <p class="hint">Totals are net of returns and voids made on this date. Cash and card include layaway payments taken that day, but layaway items count as sales only when completed.</p>
@@ -1643,7 +1681,7 @@ const stamp = () => new Date().toLocaleDateString("en-CA");
 document.getElementById("exportBackupBtn").onclick = () => {
   download(`pos-backup-${stamp()}.json`, JSON.stringify({
     products: state.products, customers: state.customers, sales: state.sales, holds: state.holds,
-    settings: state.settings, seq: state.seq, users: state.users, audit: state.audit, recovery: state.recovery, quotes: state.quotes, quoteSeq: state.quoteSeq, shifts: state.shifts, counts: state.counts, receipts: state.receipts, layaways: state.layaways, layawaySeq: state.layawaySeq, layawayPolicy: state.layawayPolicy, bills: state.bills, billSeq: state.billSeq, vatFilings: state.vatFilings, lastBackupAt: Date.now()
+    settings: state.settings, seq: state.seq, users: state.users, audit: state.audit, recovery: state.recovery, quotes: state.quotes, quoteSeq: state.quoteSeq, shifts: state.shifts, counts: state.counts, receipts: state.receipts, layaways: state.layaways, layawaySeq: state.layawaySeq, layawayPolicy: state.layawayPolicy, bills: state.bills, billSeq: state.billSeq, vatFilings: state.vatFilings, ledger: state.ledger, ledgerSeq: state.ledgerSeq, priceLevels: state.priceLevels, lastBackupAt: Date.now()
   }, null, 2), "application/json");
   state.lastBackupAt = Date.now();
   audit("backup exported");
@@ -1831,7 +1869,8 @@ function returnForm(sale) {
       ${lines.map((l, i) => `<label>${esc(l.name)} (sold ${l.qty}, can return ${r3(l.left)})<input type="number" name="q${i}" min="0" max="${l.left}" step="${l.unit || !Number.isInteger(l.qty) ? "any" : "1"}" value="0"></label>`).join("")}
       <label>Reason<input name="reason" required></label>
       <div class="change-due" id="retPreview">Refund $0.00</div>
-      <p class="hint">Refund goes back the way it was paid (${esc(describePay(sale))}). Items return to stock.</p>
+      ${sale.customerId && sale.customerId !== "c1" && paymentsOf(sale)[0].method !== "On account" ? `<label class="inline"><input type="checkbox" name="credit"> Keep the refund as store credit for ${esc(sale.customerName)} instead of paying it back</label>` : ""}
+      <p class="hint">Refund goes back the way it was paid (${esc(describePay(sale))}${paymentsOf(sale)[0].method === "On account" ? ", taken off their account" : ""}). Items return to stock.</p>
       <div class="modal-actions">
         <button type="button" class="ghost" id="modalCancel">Cancel</button>
         <button class="primary" type="submit">Refund</button>
@@ -1848,7 +1887,9 @@ function returnForm(sale) {
     const ref = refundFor(sale, pk);
     const ret = { id: `R${Date.now()}`, at: new Date().toISOString(), by: session.name, reason: String(form.elements.reason.value).trim(),
       lines: pk.map((p) => ({ sku: p.line.sku, name: p.line.name, price: p.line.price, qty: p.qty, exempt: !!p.line.exempt })), ...ref, pay: splitRefund(sale, ref.refund) };
+    if (form.elements.credit && form.elements.credit.checked) ret.pay = [{ method: "Store credit", amount: ref.refund }];
     (sale.returns = sale.returns || []).push(ret);
+    if (window.Acct) Acct.onReturn(sale, ret);
     ret.lines.forEach((l) => { const p = state.products.find((x) => x.sku === l.sku); if (p && !p.noTrack) p.stock = r3(p.stock + l.qty); });
     audit("return", `${sale.receiptNo} refund $${money(ref.refund)} ${ret.reason}`);
     saveState(); closeModal(); renderSales(); renderProducts();
@@ -2774,6 +2815,8 @@ function describePay(sale) {
 function payRowsHTML(sale) {
   const row = (a, b) => `<div class="row"><span>${a}</span><span>${b}</span></div>`;
   const p = paymentsOf(sale);
+  if (p.length === 1 && p[0].method === "On account") return row("Charged to account", "$" + money(p[0].amount));
+  if (p.length === 1 && !p[0].earlier && p[0].reference) return row("Tender", esc(p[0].method)) + row("Reference", esc(p[0].reference)) + row("Amount", "$" + money(p[0].amount));
   if (p.length === 1 && !p[0].earlier) return row("Tender", esc(p[0].method)) + row("Amount tendered", "$" + money(sale.tendered)) + row("Change", "$" + money(sale.change));
   let out = p.map((x) => row(x.earlier ? `Layaway ${esc(x.method)}` : esc(x.method), "$" + money(x.amount))).join("");
   const cash = p.find((x) => x.tendered !== undefined);
@@ -2795,6 +2838,7 @@ function cashNet(from, to) {
     l.payments.forEach((p) => { if (p.method === "Cash" && inR(p.at)) sum += p.amount; });
     if (l.cancel && inR(l.cancel.at)) sum -= l.cancel.pay.filter((p) => p.method === "Cash").reduce((a, p) => a + p.amount, 0);
   });
+  if (window.Acct) sum += Acct.cashNet(from, to);
   return r2(sum);
 }
 function shiftSummary(sh) {
@@ -2910,7 +2954,7 @@ updateDrawerNote();
 // ---------- Stock: count, receive, low stock ----------
 const STOCK_ALL = "__all__", STOCK_UNTRACKED = "__untracked__";
 let stockTab = "count", cntCurrent = null, cntReview = false, cntChoices = [], rcvCurrent = null, rcvChoices = [];
-const rcvDraft = { supplier: "", ref: "", lines: [] };
+const rcvDraft = { supplier: "", ref: "", lines: [], mkBill: true, freight: "", vat: "", paidBy: "" };
 const inScope = (p, sc) => sc === STOCK_ALL || (sc === STOCK_UNTRACKED ? !!p.noTrack : p.category === sc);
 const scopeLabel = (sc) => (sc === STOCK_ALL ? "All items" : sc === STOCK_UNTRACKED ? "Items not tracked yet" : sc);
 const openCount = () => state.counts.find((x) => x.status === "open");
@@ -3042,8 +3086,15 @@ function renderReceiveTab() {
     ${cur ? `<div class="count-card"><strong>${esc(cur.name)}</strong><div class="hint">${esc(cur.sku)} &middot; on hand: ${cur.noTrack ? "not tracked" : esc(cur.stock)} &middot; cost now $${money(cur.cost)}</div>
       <div class="toolbar"><input id="rcvQty" type="number" min="0" step="${cur.unit ? "any" : "1"}" placeholder="Quantity received" /><input id="rcvCost" type="number" min="0" step="0.001" placeholder="Unit cost" value="${cur.cost ? esc(cur.cost) : ""}" /><button id="rcvAdd" class="primary" type="button">Add line</button></div></div>` : ""}
     ${rcvDraft.lines.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Item</th><th>Qty</th><th>Unit cost</th><th>Line</th><th></th></tr></thead><tbody>${rcvDraft.lines.map((l, i) => `<tr><td>${esc(l.name)}${l.untracked ? " <small>(not tracked: count it to start tracking)</small>" : ""}</td><td>${esc(l.qty)}</td><td>$${money(l.cost)}</td><td>$${money(l.qty * l.cost)}</td><td><button type="button" class="link-btn danger" data-rcvdel="${i}">Remove</button></td></tr>`).join("")}</tbody></table></div>
-    <div class="toolbar"><strong>Total at cost: $${money(total)}</strong><button id="rcvPost" class="primary" type="button">Post delivery to stock</button></div>` : ""}
-    ${state.receipts.length ? `<h3>Recent deliveries</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Reference</th><th>Lines</th><th>Total</th><th>By</th></tr></thead><tbody>${state.receipts.slice(-10).reverse().map((r) => `<tr><td>${esc(new Date(r.at).toLocaleDateString("en-BS"))}</td><td>${esc(r.supplier)}</td><td>${esc(r.ref)}</td><td>${r.lines.length}</td><td>$${money(r.total)}</td><td>${esc(r.by)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+    <div class="toolbar"><strong>Total at cost: $${money(total)}</strong></div>
+    <label class="inline"><input id="rcvMkBill" type="checkbox" ${rcvDraft.mkBill ? "checked" : ""}> Create the supplier bill with this delivery (Accounting &gt; Bills)</label>
+    <div class="toolbar ${rcvDraft.mkBill ? "" : "hidden"}" id="rcvBillBox">
+      <input id="rcvFreight" type="number" min="0" step="0.01" placeholder="Freight ($)" value="${esc(rcvDraft.freight)}" />
+      <input id="rcvVat" type="number" min="0" step="0.01" placeholder="VAT on the invoice ($)" value="${esc(rcvDraft.vat)}" />
+      <select id="rcvPaidBy"><option value="">Not paid yet</option>${["Cash", "Card", "Cheque", "Transfer"].map((m) => `<option${rcvDraft.paidBy === m ? " selected" : ""}>${m}</option>`).join("")}</select>
+    </div>
+    <div class="toolbar"><button id="rcvPost" class="primary" type="button">Post delivery to stock</button></div>` : ""}
+    ${state.receipts.length ? `<h3>Recent deliveries</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Reference</th><th>Lines</th><th>Total</th><th>By</th></tr></thead><tbody>${state.receipts.slice(-10).reverse().map((r) => `<tr><td>${esc(new Date(r.at).toLocaleDateString("en-BS"))}</td><td>${esc(r.supplier)}</td><td>${esc(r.ref)}${r.billId ? ` <small>(bill ${esc(r.billId)})</small>` : ""}</td><td>${r.lines.length}</td><td>$${money(r.total)}</td><td>${esc(r.by)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   document.getElementById(cur ? "rcvQty" : "rcvFind").focus();
 }
 function addReceiveLine() {
@@ -3056,6 +3107,18 @@ function addReceiveLine() {
 }
 function postDelivery() {
   if (!rcvDraft.lines.length) return;
+  // The supplier bill is made in the same step as the stock. If the bill cannot be saved, nothing changes.
+  let bill = null;
+  if (rcvDraft.mkBill) {
+    const sup = String(rcvDraft.supplier || "").trim(), ref = String(rcvDraft.ref || "").trim();
+    if (!sup) return alert("Type the supplier's name, or untick \"Create the supplier bill\".");
+    if (ref && (state.bills || []).some((b) => !b.voidedAt && (b.ref || "").trim().toLowerCase() === ref.toLowerCase() && (b.supplier || "").trim().toLowerCase() === sup.toLowerCase())) return alert(`A bill for ${sup} invoice ${ref} is already entered. The delivery was NOT posted and stock did not change.\n\nUntick "Create the supplier bill" if you already entered the bill by hand.`);
+    const goods = r2(rcvDraft.lines.reduce((a, l) => a + l.qty * l.cost, 0)), freight = r2(rcvDraft.freight), vat = r2(rcvDraft.vat);
+    if (!(goods + freight > 0)) return alert("The delivery has no cost on it, so there is no bill to make. Add the unit costs, or untick \"Create the supplier bill\".");
+    if (!Array.isArray(state.bills)) state.bills = [];
+    if (!state.billSeq) state.billSeq = 1001;
+    bill = { id: "B" + (state.billSeq++), date: new Date().toLocaleDateString("en-CA"), supplier: sup, ref, cat: "Stock for resale", ex: r2(goods + freight), vat, treat: vat > 0 ? "custom" : "none", custom: vat > 0 ? vat : "", claim: vat > 0, paidOn: rcvDraft.paidBy ? new Date().toLocaleDateString("en-CA") : "", payMethod: rcvDraft.paidBy || "", notes: "From delivery" + (freight ? ` (includes $${money(freight)} freight)` : ""), by: session.name };
+  }
   rcvDraft.lines.forEach((l) => {
     const p = state.products.find((x) => x.sku === l.sku);
     if (!p) return;
@@ -3065,9 +3128,10 @@ function postDelivery() {
     } else if (l.cost > 0) p.cost = l.cost;
   });
   const total = r2(rcvDraft.lines.reduce((a, l) => a + l.qty * l.cost, 0));
-  state.receipts.push({ id: `D${Date.now()}`, at: new Date().toISOString(), by: session.name, supplier: rcvDraft.supplier, ref: rcvDraft.ref, lines: rcvDraft.lines.map((l) => ({ ...l })), total });
+  state.receipts.push({ id: `D${Date.now()}`, at: new Date().toISOString(), by: session.name, supplier: rcvDraft.supplier, ref: rcvDraft.ref, lines: rcvDraft.lines.map((l) => ({ ...l })), total, billId: bill ? bill.id : "" });
+  if (bill) { bill.delivery = state.receipts[state.receipts.length - 1].id; state.bills.push(bill); audit("bill added", `${bill.supplier} $${money(bill.ex + bill.vat)} ${bill.date} (from delivery)`); }
   audit("delivery received", `${rcvDraft.supplier || "?"} ${rcvDraft.ref || ""}: ${rcvDraft.lines.length} lines, $${money(total)}`);
-  rcvDraft.lines = []; rcvDraft.supplier = ""; rcvDraft.ref = "";
+  rcvDraft.lines = []; rcvDraft.supplier = ""; rcvDraft.ref = ""; rcvDraft.freight = ""; rcvDraft.vat = ""; rcvDraft.paidBy = "";
   saveState(); renderReceiveTab(); renderInventory(); renderProducts();
 }
 
@@ -3140,8 +3204,12 @@ stockView.addEventListener("keydown", (e) => {
 stockView.addEventListener("input", (e) => {
   if (e.target.id === "rcvSupplier") rcvDraft.supplier = e.target.value;
   if (e.target.id === "rcvRef") rcvDraft.ref = e.target.value;
+  if (e.target.id === "rcvFreight") rcvDraft.freight = e.target.value;
+  if (e.target.id === "rcvVat") rcvDraft.vat = e.target.value;
 });
 stockView.addEventListener("change", (e) => {
+  if (e.target.id === "rcvMkBill") { rcvDraft.mkBill = e.target.checked; document.getElementById("rcvBillBox").classList.toggle("hidden", !rcvDraft.mkBill); }
+  if (e.target.id === "rcvPaidBy") rcvDraft.paidBy = e.target.value;
   if (e.target.id === "lowLevel") { lowLevel = Math.max(0, Number(e.target.value) || 0); renderLowTab(); }
   if (e.target.id === "lowDept") { lowDept = e.target.value; renderLowTab(); }
 });

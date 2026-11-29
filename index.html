@@ -33,6 +33,7 @@
         <button class="nav-btn" data-view="stock" data-role="manager">Stock</button>
         <button class="nav-btn" data-view="sales">Sales History</button>
         <button class="nav-btn" data-view="customers">Customers</button>
+        <button class="nav-btn" data-view="accounts" data-role="manager">Accounts</button>
         <button class="nav-btn" data-view="quotes">Quotes</button>
         <button class="nav-btn" data-view="layaway">Layaway</button>
         <button class="nav-btn" data-view="drawer">Drawer</button>
@@ -211,6 +212,7 @@
                   <th>Phone</th>
                   <th>BIN</th>
                   <th>Notes</th>
+                  <th>Account</th>
                   <th></th>
                 </tr>
               </thead>
@@ -358,6 +360,9 @@
         </div>
       </section>
 
+      <section id="view-accounts" class="view">
+        <div class="panel" id="acctsRoot"></div>
+      </section>
       <section id="view-accounting" class="view">
         <div class="panel" id="acctRoot"></div>
       </section>
@@ -424,6 +429,7 @@
   <script src="customers-seed.js"></script>
   <script src="app.js"></script>
   <script src="accounting.js"></script>
+  <script src="accounts.js"></script>
   <script src="mobile.js"></script>
   <script src="mobile-vault.js"></script>
   <script src="mobile-fixes.js"></script>
