@@ -149,7 +149,7 @@ function loadState() {
         sales: parsed.sales || [],
         holds: parsed.holds || [],
         settings: { ...DEFAULT_SETTINGS, ...parsed.settings, vatPct: 10 },
-        seq: parsed.seq || 1,
+        seq: parsed.seq || 1001,
         users: parsed.users?.length ? parsed.users : DEFAULT_USERS.map((u) => ({ ...u })),
         audit: Array.isArray(parsed.audit) ? parsed.audit : [],
         security: { fails: 0, until: 0, ...(parsed.security || {}) },
@@ -180,7 +180,7 @@ function loadState() {
     sales: [],
     holds: [],
     settings: { ...DEFAULT_SETTINGS },
-    seq: 1,
+    seq: 1001,
     users: DEFAULT_USERS.map((u) => ({ ...u })),
     audit: [],
     security: { fails: 0, until: 0 },
@@ -256,8 +256,7 @@ const cart = {
   discount: 0,
   discountPct: null, // set when the discount was entered as a percentage
   customerId: "c1",
-  bin: "",
-  exchange: null // {receiptNo, picks, extras, reason, credit}: a return in progress that pays for the items on this ticket
+  bin: ""
 };
 
 const els = {
@@ -298,7 +297,7 @@ function currentCustomer() {
 }
 
 function nextTicket() {
-  return `LP-${String(state.seq).padStart(5, "0")}`;
+  return `FA-${String(state.seq).padStart(5, "0")}`;
 }
 
 function listPriceOf(item) {
@@ -322,8 +321,7 @@ function cartTotals() {
   if (cart.discountPct != null) cart.discount = r2((subtotal + vat) * Math.min(cart.discountPct, 100) / 100);
   const discount = r2(Math.min(Number(cart.discount) || 0, subtotal + vat));
   const total = r2(Math.max(0, subtotal + vat - discount));
-  const credit = cart.exchange ? r2(Math.min(cart.exchange.credit, total)) : 0;
-  return { subtotal, vat, discount, total, credit, due: r2(total - credit) };
+  return { subtotal, vat, discount, total };
 }
 
 function tickClock() {
@@ -423,14 +421,6 @@ function renderCart() {
   els.discountEl.textContent = t.discount ? `−$${money(t.discount)}` : "$0.00";
   markDiscountChips();
   els.totalEl.textContent = `$${money(t.total)}`;
-  const xb = document.getElementById("exchangeBar");
-  if (xb) {
-    if (cart.exchange) {
-      const left = r2(cart.exchange.credit - t.total);
-      xb.classList.remove("hidden");
-      xb.innerHTML = `<strong>Exchange for ${esc(cart.exchange.receiptNo)}</strong>: credit $${money(cart.exchange.credit)} for the items coming back. ${t.total <= 0 ? "Add the items the customer is taking." : left > 0.004 ? `Customer gets $${money(left)} back.` : `Customer pays <strong>$${money(t.due)}</strong>.`} <button type="button" class="link-btn danger" id="exCancel">Cancel exchange</button>`;
-    } else { xb.classList.add("hidden"); xb.innerHTML = ""; }
-  }
   const cust = currentCustomer();
   els.customerPickBtn.textContent = cust?.name || "Walk-in customer";
 }
@@ -498,7 +488,6 @@ function renderCustomers() {
       <td>${esc(c.notes || "")}</td>
       <td>${window.Acct ? Acct.balanceCell(c.id) : ""}</td>
       <td>
-        ${c.id !== "c1" ? `<button type="button" class="link-btn" data-acct-cust="${esc(c.id)}">Account</button>` : ""}
         <button type="button" class="link-btn" data-use-cust="${esc(c.id)}">Use</button>
         ${c.id !== "c1" ? `<button type="button" class="link-btn" data-acct-cust="${esc(c.id)}">Account</button>` : ""}
         <button type="button" class="link-btn" data-edit-cust="${esc(c.id)}">Edit</button>
@@ -533,8 +522,7 @@ function switchView(name) {
     register: ["Sales Register", "Ring up hardware, plumbing, electrical, and lumber"],
     inventory: ["Inventory", "SKUs, on-hand quantities, cost, and selling price"],
     sales: ["Sales History", "Completed receipts with VAT and tender"],
-    customers: ["Customers", "Names, phones, balances, and Bahamas Identification Numbers"],
-    accounts: ["Customer Accounts", "Who owes what, payments, and customer price levels"],
+    customers: ["Customers", "Names, phones, and Bahamas Identification Numbers"],
     settings: ["Settings", "Store identity, staff, and backups"],
     quotes: ["Quotes", "Price quotes for customers"],
     layaway: ["Layaway", "Items held for customers paying over time"],
@@ -551,7 +539,6 @@ function switchView(name) {
   if (name === "inventory") renderInventory();
   if (name === "sales") renderSales();
   if (name === "customers") renderCustomers();
-  if (name === "accounts" && window.PosCustomerAccounts) window.PosCustomerAccounts.showAccounts();
   if (name === "settings") renderSettingsForm();
   if (name === "quotes") renderQuotes();
   if (name === "drawer") renderDrawer();
@@ -757,7 +744,6 @@ function customerForm(customer, assignToSale = false) {
       return;
     }
     const next = {
-      ...c,
       id: c.id,
       name: String(fd.get("name")).trim(),
       phone: String(fd.get("phone")).trim(),
@@ -850,7 +836,6 @@ function receiptHTML(sale) {
     <div class="row bold"><span>TOTAL BSD</span><span>$${money(sale.total)}</span></div>
     ${payRowsHTML(sale)}
     ${window.Acct ? Acct.receiptExtra(sale) : ""}
-    ${sale.exchangeFrom ? `<div class="tiny">Exchange. Items returned from ${esc(sale.exchangeFrom)}: ${(sale.exchangeLines || []).map((l) => esc(l.qty + " x " + l.name)).join(", ")}.${sale.exchangeRefundBack ? ` $${money(sale.exchangeRefundBack)} refunded to the customer.` : ""}</div>` : ""}
     <div class="bin-box">
       <div class="bin-label">Bahamas Identification Number (BIN)</div>
       <div class="bin-value">${binDisplay}</div>
@@ -868,7 +853,6 @@ function printSale(sale) {
 }
 
 function resetCart() {
-  cart.exchange = null;
   cart.quoteNo = null;
   cart.holdName = "";
   cart.items = [];
@@ -963,40 +947,27 @@ function completeSale(tender, tendered, cardAmount = 0, ref = "") {
     alert("BIN must be 10 digits, or leave it blank to print the placeholder.");
     return;
   }
-  let exch = null, osale = null;
-  if (cart.exchange) {
-    exch = cart.exchange;
-    osale = state.sales.find((x) => x.receiptNo === exch.receiptNo);
-    if (!osale || osale.voided) return alert("The original sale is no longer available. Cancel the exchange and start again.");
-  }
-  const credit = exch ? t.credit : 0;
-  const due = t.due;
   const paid = Number(tendered);
   let payments;
-  if (exch && due < 0.005) {
-    tender = "Exchange credit";
-    payments = [];
-  } else if (tender === "Split") {
+  if (tender === "Split") {
     const card = r2(cardAmount);
-    if (!(card > 0 && card < due)) return alert("For a split, the card amount must be more than $0 and less than the total.");
-    const cashDue = r2(due - card);
+    if (!(card > 0 && card < t.total)) return alert("For a split, the card amount must be more than $0 and less than the total.");
+    const cashDue = r2(t.total - card);
     if (!(paid >= cashDue)) return alert("Cash tendered is less than the cash due.");
     payments = [{ method: "Card", amount: card }, { method: "Cash", amount: cashDue, tendered: r2(paid), change: r2(paid - cashDue) }];
   } else if (tender === "Cash") {
-    if (!(paid >= due)) return alert("Cash tendered is less than the amount due.");
-    payments = [{ method: "Cash", amount: due, tendered: r2(paid), change: r2(paid - due) }];
+    if (!(paid >= t.total)) return alert("Cash tendered is less than the amount due.");
+    payments = [{ method: "Cash", amount: t.total, tendered: r2(paid), change: r2(paid - t.total) }];
   } else if (tender === "Cheque" || tender === "Transfer") {
     if (!ref) return alert("Type the cheque number or transfer reference.");
-    payments = [{ method: tender, amount: due, reference: ref }];
+    payments = [{ method: tender, amount: t.total, reference: ref }];
   } else if (tender === "On account") {
-    if (exch) return alert("Exchanges can't be charged to an account.");
-    const ck = window.Acct ? Acct.canCharge(cart.customerId, due) : { ok: false, msg: "Accounts are not available." };
+    const ck = window.Acct ? Acct.canCharge(cart.customerId, t.total) : { ok: false, msg: "Accounts are not available." };
     if (!ck.ok) return alert(ck.msg);
-    payments = [{ method: "On account", amount: due }];
+    payments = [{ method: "On account", amount: t.total }];
   } else {
-    payments = [{ method: "Card", amount: due }];
+    payments = [{ method: "Card", amount: t.total }];
   }
-  if (credit > 0) payments.unshift({ method: "Exchange credit", amount: credit, earlier: true, ref: exch.receiptNo });
   const sale = {
     receiptNo: nextTicket(),
     at: new Date().toISOString(),
@@ -1026,17 +997,6 @@ function completeSale(tender, tendered, cardAmount = 0, ref = "") {
     if (qq) { qq.status = "converted"; qq.receiptNo = sale.receiptNo; }
   }
   state.sales.push(sale);
-  if (exch) {
-    const pk = exch.picks.map((pp) => ({ line: osale.items.find((i) => i.sku === pp.sku), qty: pp.qty })).filter((x) => x.line);
-    const ref = refundFor(osale, pk, exch.extras);
-    const leftover = r2(ref.refund - credit);
-    const pay = [{ method: "Exchange credit", amount: credit }].concat(leftover > 0.004 ? splitRefund(osale, leftover) : []);
-    const ret = applyReturn(osale, pk, exch.extras, exch.reason, { ref, pay, exchangeFor: sale.receiptNo });
-    sale.exchangeFrom = osale.receiptNo;
-    sale.exchangeReturnId = ret.id;
-    sale.exchangeLines = ret.lines.map((l) => ({ qty: l.qty, name: l.name }));
-    sale.exchangeRefundBack = leftover > 0.004 ? leftover : 0;
-  }
   if (tender === "On account") Acct.postCharge(sale);
   if (sale.discount) audit("discount", `${sale.receiptNo} $${money(sale.discount)}`);
   sale.items.forEach((line) => {
@@ -1076,8 +1036,7 @@ function showSaleDone(sale) {
 }
 
 function openPay() {
-  const t0 = cartTotals();
-  const t = { ...t0, total: t0.due };
+  const t = cartTotals();
   if (!cart.items.length) {
     alert("Add items before charging.");
     return;
@@ -1085,7 +1044,7 @@ function openPay() {
   const noPrice = cart.items.filter((i) => !(Number(i.price) > 0));
   if (noPrice.length && !confirm(`${noPrice.length} item(s) on this sale have no price ($0.00):\n\n${noPrice.map((i) => i.name).join("\n")}\n\nCancel and tap the price to set it, or OK to charge anyway.`)) return;
   openModal(`
-    <h3>Take Payment</h3>${t0.credit ? `<p class="hint">Total $${money(t0.total)}, less exchange credit $${money(t0.credit)}.${t0.total < cart.exchange.credit ? ` Customer is owed $${money(r2(cart.exchange.credit - t0.total))} back (paid the way the original sale was paid).` : ""}</p>` : ""}
+    <h3>Take Payment</h3>
     <p>Amount due: <strong>$${money(t.total)}</strong> (includes 10% Bahamas VAT)</p>
     <div class="tender-grid">
       <button type="button" class="primary" id="payCash">Cash</button>
@@ -1137,7 +1096,6 @@ function openPay() {
   acctBtn.disabled = !ck.ok;
   if (cart.customerId !== "c1" || !ck.ok) document.getElementById("acctNote").textContent = ck.msg;
   acctBtn.onclick = () => completeSale("On account", t.total);
-  if (cart.exchange) { acctBtn.disabled = true; document.getElementById("acctNote").textContent = "Exchanges can't be charged to an account. Take the balance by cash, card, cheque or transfer."; }
   const sc = document.getElementById("splitCard"), si = document.getElementById("splitCashIn");
   const upd = () => {
     const due = Math.max(0, r2(t.total - (Number(sc.value) || 0)));
@@ -1153,7 +1111,6 @@ function openPay() {
 }
 
 function holdTicket() {
-  if (cart.exchange) return alert("Finish or cancel the exchange first. It can't be held.");
   if (!cart.items.length) {
     alert("Nothing to hold.");
     return;
@@ -1376,11 +1333,6 @@ els.customerBin.addEventListener("input", () => {
 document.getElementById("payBtn").onclick = openPay;
 document.getElementById("holdBtn").onclick = holdTicket;
 document.getElementById("recallBtn").onclick = recallTicket;
-document.getElementById("returnBtn").onclick = returnLookup;
-document.getElementById("exchangeBar").addEventListener("click", (e) => {
-  if (!e.target.closest("#exCancel")) return;
-  if (confirm("Cancel this exchange? Nothing has been refunded yet. The items on the register stay.")) { cart.exchange = null; renderCart(); }
-});
 document.getElementById("clearBtn").onclick = () => {
   if (cart.items.length && !confirm("Clear the current sale?")) return;
   resetCart();
@@ -1610,9 +1562,8 @@ document.getElementById("salesBody").addEventListener("click", (e) => {
   const s = state.sales.find((x) => x.receiptNo === no);
   if (!s || s.voided) return;
   if (s.returns?.length) return alert("This sale already has returns, so it can't be voided.");
-  if (s.exchangeFrom) return alert(`This sale was an exchange for ${s.exchangeFrom}, so it can't be voided. Use Return on it instead.`);
-  if (!confirm(`Void ${no} for $${money(s.total)}?\nThis returns the items to stock.`)) return;
-  const reason = "";
+  const reason = prompt(`Void ${no} for $${money(s.total)}?\nThis returns the items to stock. Enter a reason:`);
+  if (reason === null) return;
   s.items.forEach((line) => {
     const p = state.products.find((x) => x.sku === line.sku);
     if (p && !p.noTrack) p.stock = r3(p.stock + line.qty);
@@ -1687,7 +1638,7 @@ function renderReport() {
       ${cell(`Cash expected (${d.cashCount} sales)`, "$" + money(d.cashTotal))}${cell(`Card (${d.cardCount})`, "$" + money(d.cardTotal))}${d.chequeTotal ? cell("Cheques", "$" + money(d.chequeTotal)) : ""}${d.transferTotal ? cell("Transfers", "$" + money(d.transferTotal)) : ""}${d.acctSalesCount ? cell(`Sales on account (${d.acctSalesCount}), not money received`, "$" + money(d.acctSales)) : ""}${d.acctReceived ? cell("Account payments received (all methods)", "$" + money(d.acctReceived)) : ""}
       ${cell(`Returns (${d.retCount})`, "-$" + money(d.retTotal))}${cell(`Voids (${d.voids})`, "-$" + money(d.voidTotal))}${cell(`Layaway payments in (${d.layInCount})`, "$" + money(d.layInTotal))}${cell("Layaway refunds", "-$" + money(d.layOutTotal))}${cell("Layaway still owing (all)", "$" + money(d.layOwing))}
     </div>
-    <p class="hint">Totals are net of returns and voids made on this date. Cash and card include layaway payments and customer account payments taken that day, but layaway items count as sales only when completed.</p>
+    <p class="hint">Totals are net of returns and voids made on this date. Cash and card include layaway payments taken that day, but layaway items count as sales only when completed.</p>
     <h3>Top items</h3>
     <ul>${d.top.map(([n, q]) => `<li>${esc(n)}: ${q}</li>`).join("") || "<li>No sales on this day.</li>"}</ul>`;
 }
@@ -1705,7 +1656,7 @@ function printReport() {
     ${row("Sales", d.count)}${row("Subtotal ex VAT", "$" + money(d.subtotal))}${row("VAT 10%", "$" + money(d.vat))}
     ${row("Discounts", "$" + money(d.discount))}${row("NET TOTAL SALES", "$" + money(d.total))}
     <hr class="dash" />
-    ${row("Cash (" + d.cashCount + ")", "$" + money(d.cashTotal))}${row("Card (" + d.cardCount + ")", "$" + money(d.cardTotal))}${d.chequeTotal ? row("Cheques", "$" + money(d.chequeTotal)) : ""}${d.transferTotal ? row("Bank transfers", "$" + money(d.transferTotal)) : ""}${row("Charged to accounts", "$" + money(d.acctSales))}${row("Account payments in", "$" + money(d.acctReceived))}
+    ${row("Cash (" + d.cashCount + ")", "$" + money(d.cashTotal))}${row("Card (" + d.cardCount + ")", "$" + money(d.cardTotal))}
     ${row("Returns (" + d.retCount + ")", "-$" + money(d.retTotal))}${row("Voids (" + d.voids + ")", "-$" + money(d.voidTotal))}${row("Layaway in (" + d.layInCount + ")", "$" + money(d.layInTotal))}${row("Layaway refunds", "-$" + money(d.layOutTotal))}
     <hr class="dash" />
     <div class="bold">Top items</div>
@@ -1739,8 +1690,8 @@ document.getElementById("exportBackupBtn").onclick = () => {
 
 document.getElementById("exportSalesBtn").onclick = () => {
   const q = csvCell;
-  const head = ["Receipt", "Date", "Cashier", "Customer", "BIN", "NetExVAT", "VAT", "Discount", "Total", "Tender", "Cash", "Card", "Cheque", "Transfer", "OnAccount", "Status"];
-  const rows = state.sales.map((s) => [s.receiptNo, s.at, s.cashier, s.customerName, s.bin, money(netEx(s)), money(netVat(s)), money(s.discount), money(s.total), s.tender, money(payOf(s, "Cash")), money(payOf(s, "Card")), money(payOf(s, "Cheque")), money(payOf(s, "Transfer")), money(payOf(s, "On account")), s.voided ? "VOID" : "OK"].map(q).join(","));
+  const head = ["Receipt", "Date", "Cashier", "Customer", "BIN", "NetExVAT", "VAT", "Discount", "Total", "Tender", "Cash", "Card", "Status"];
+  const rows = state.sales.map((s) => [s.receiptNo, s.at, s.cashier, s.customerName, s.bin, money(netEx(s)), money(netVat(s)), money(s.discount), money(s.total), s.tender, money(payOf(s, "Cash")), money(payOf(s, "Card")), s.voided ? "VOID" : "OK"].map(q).join(","));
   download(`sales-${stamp()}.csv`, [head.map(q).join(","), ...rows].join("\n"), "text/csv");
 };
 
@@ -1895,164 +1846,56 @@ document.getElementById("importItemsInput").onchange = (e) => {
 
 // ---------- Partial returns ----------
 function returnedQty(sale, sku) {
-  return (sale.returns || []).reduce((n, r) => n + r.lines.filter((l) => l.sku === sku && !l.extra).reduce((a, l) => a + l.qty, 0), 0);
+  return (sale.returns || []).reduce((n, r) => n + r.lines.filter((l) => l.sku === sku).reduce((a, l) => a + l.qty, 0), 0);
 }
-function refundFor(sale, picks, extras = []) {
-  let base = { exVat: 0, vat: 0, refund: 0 };
-  if (picks.length) {
-    const priorEx = r2((sale.returns || []).reduce((a, r) => a + r.exVat, 0));
-    const priorVat = r2((sale.returns || []).reduce((a, r) => a + r.vat, 0));
-    const priorRef = r2((sale.returns || []).reduce((a, r) => a + r.refund, 0));
-    const finishes = sale.items.every((i) => returnedQty(sale, i.sku) + (picks.find((p) => p.line.sku === i.sku)?.qty || 0) >= i.qty);
-    if (finishes) base = { exVat: r2(netEx(sale) - priorEx), vat: r2(netVat(sale) - priorVat), refund: r2(sale.total - priorRef) };
-    else {
-      const gross = sale.subtotal + sale.vat;
-      const ratio = gross > 0 ? sale.total / gross : 1;
-      let ex = 0, vat = 0, inc = 0;
-      picks.forEach(({ line, qty }) => { const a = lineAmounts({ price: line.price, qty, exempt: line.exempt }); ex += a.exVat; vat += a.vat; inc += a.incVat; });
-      base = { exVat: r2(ex * ratio), vat: r2(vat * ratio), refund: Math.min(r2(inc * ratio), r2(sale.total - priorRef)) };
-    }
-  }
-  // Items added to the return that are not on the original receipt: refunded at the price typed, no sale discount applied.
-  let xe = 0, xv = 0, xi = 0;
-  extras.forEach((x) => { const a = lineAmounts({ price: x.price, qty: x.qty, exempt: x.exempt }); xe += a.exVat; xv += a.vat; xi += a.incVat; });
-  return { exVat: r2(base.exVat + xe), vat: r2(base.vat + xv), refund: r2(base.refund + xi) };
-}
-function applyReturn(sale, pk, ex, reason, opt = {}) {
-  const ref = opt.ref || refundFor(sale, pk, ex);
-  const ret = { id: `R${Date.now()}`, at: new Date().toISOString(), by: session.name, reason,
-    lines: pk.map((p) => ({ sku: p.line.sku, name: p.line.name, price: p.line.price, qty: p.qty, exempt: !!p.line.exempt }))
-      .concat(ex.map((x) => ({ sku: x.sku, name: x.name, price: x.price, qty: x.qty, exempt: !!x.exempt, extra: true, cost: x.cost, cat: x.cat }))), ...ref, pay: opt.pay || splitRefund(sale, ref.refund) };
-  if (opt.exchangeFor) ret.exchangeFor = opt.exchangeFor;
-  if (opt.toCredit) ret.pay = [{ method: "Store credit", amount: ref.refund }]; // the money stays in the shop, as store credit on the customer's account
-  (sale.returns = sale.returns || []).push(ret);
-  if (window.Acct) Acct.onReturn(sale, ret);
-  ret.lines.forEach((l) => { const p = state.products.find((x) => x.sku === l.sku); if (p && !p.noTrack) p.stock = r3(p.stock + l.qty); });
-  audit(opt.exchangeFor ? "exchange" : "return", `${sale.receiptNo} refund $${money(ref.refund)} ${reason}${opt.exchangeFor ? " -> " + opt.exchangeFor : ""}${ex.length ? " (incl. " + ex.length + " item(s) not on receipt)" : ""}`);
-  return ret;
+function refundFor(sale, picks) {
+  const priorEx = r2((sale.returns || []).reduce((a, r) => a + r.exVat, 0));
+  const priorVat = r2((sale.returns || []).reduce((a, r) => a + r.vat, 0));
+  const priorRef = r2((sale.returns || []).reduce((a, r) => a + r.refund, 0));
+  const finishes = sale.items.every((i) => returnedQty(sale, i.sku) + (picks.find((p) => p.line.sku === i.sku)?.qty || 0) >= i.qty);
+  if (finishes) return { exVat: r2(netEx(sale) - priorEx), vat: r2(netVat(sale) - priorVat), refund: r2(sale.total - priorRef) };
+  const gross = sale.subtotal + sale.vat;
+  const ratio = gross > 0 ? sale.total / gross : 1;
+  let ex = 0, vat = 0, inc = 0;
+  picks.forEach(({ line, qty }) => { const a = lineAmounts({ price: line.price, qty, exempt: line.exempt }); ex += a.exVat; vat += a.vat; inc += a.incVat; });
+  return { exVat: r2(ex * ratio), vat: r2(vat * ratio), refund: Math.min(r2(inc * ratio), r2(sale.total - priorRef)) };
 }
 function returnForm(sale) {
   const lines = sale.items.map((i) => ({ ...i, left: r3(i.qty - returnedQty(sale, i.sku)) })).filter((i) => i.left > 0);
-  const extras = []; // items the customer brings back that are not on this receipt
+  if (!lines.length) return alert("Everything on this sale has already been returned.");
   openModal(`
     <h3>Return items from ${esc(sale.receiptNo)}</h3>
-    <p class="hint">${esc(sale.customerName)} &middot; ${esc(new Date(sale.at).toLocaleDateString("en-BS"))} &middot; $${money(sale.total)} paid by ${esc(describePay(sale))}</p>
     <form class="stack-form" id="retForm">
-      ${lines.length ? lines.map((l, i) => `<label>${esc(l.name)} (sold ${l.qty}, can return ${r3(l.left)})<input type="number" name="q${i}" min="0" max="${l.left}" step="${l.unit || !Number.isInteger(l.qty) ? "any" : "1"}" value="0"></label>`).join("") : `<p class="hint">Everything on this receipt has already been returned.</p>`}
-      <label>Add an item that is not on this receipt<input type="search" id="retAddSearch" placeholder="Type a name, SKU or scan a barcode" autocomplete="off"></label>
-      <div id="retAddResults"></div>
-      <div id="retExtras"></div>
+      ${lines.map((l, i) => `<label>${esc(l.name)} (sold ${l.qty}, can return ${r3(l.left)})<input type="number" name="q${i}" min="0" max="${l.left}" step="${l.unit || !Number.isInteger(l.qty) ? "any" : "1"}" value="0"></label>`).join("")}
+      <label>Reason<input name="reason" required></label>
       <div class="change-due" id="retPreview">Refund $0.00</div>
-      ${sale.customerId && sale.customerId !== "c1" && paymentsOf(sale)[0].method !== "On account" ? `<label class="inline"><input type="checkbox" name="toCredit"> Keep the refund as store credit for ${esc(sale.customerName)} instead of paying it back</label>` : ""}
+      ${sale.customerId && sale.customerId !== "c1" && paymentsOf(sale)[0].method !== "On account" ? `<label class="inline"><input type="checkbox" name="credit"> Keep the refund as store credit for ${esc(sale.customerName)} instead of paying it back</label>` : ""}
       <p class="hint">Refund goes back the way it was paid (${esc(describePay(sale))}${paymentsOf(sale)[0].method === "On account" ? ", taken off their account" : ""}). Items return to stock.</p>
       <div class="modal-actions">
         <button type="button" class="ghost" id="modalCancel">Cancel</button>
-        <button type="button" class="ghost" id="retExchange" title="Use the refund as credit toward other items">Exchange</button>
         <button class="primary" type="submit">Refund</button>
       </div>
     </form>`);
   document.getElementById("modalCancel").onclick = closeModal;
   const form = document.getElementById("retForm");
-  const isFrac = (l) => !!l.unit || !Number.isInteger(l.qty);
-  const picks = () => lines.map((l, i) => ({ line: l, qty: Math.min(l.left, Math.max(0, isFrac(l) ? r3(Number(form.elements["q" + i].value) || 0) : Math.floor(Number(form.elements["q" + i].value) || 0))) })).filter((p) => p.qty > 0);
-  const goodExtras = () => extras.filter((x) => x.qty > 0 && x.price >= 0);
-  const preview = () => { const pk = picks(), ex = goodExtras(); document.getElementById("retPreview").textContent = `Refund $${money(pk.length || ex.length ? refundFor(sale, pk, ex).refund : 0)}`; };
-  const drawExtras = () => {
-    document.getElementById("retExtras").innerHTML = extras.map((x, i) => `
-      <div class="ret-extra" style="display:grid;grid-template-columns:1fr 70px 90px auto;gap:6px;align-items:end;margin:6px 0">
-        <div><strong>${esc(x.name)}</strong><br><span class="sku">${esc(x.sku)} &middot; not on receipt</span></div>
-        <label>Qty<input type="number" data-xq="${i}" min="0" step="${x.unit ? "any" : "1"}" value="${x.qty}"></label>
-        <label>Price<input type="number" data-xp="${i}" min="0" step="0.01" value="${money(x.price)}"></label>
-        <button type="button" class="link-btn danger" data-xdel="${i}">Remove</button>
-      </div>`).join("");
-    preview();
-  };
-  const res = document.getElementById("retAddResults"), box = document.getElementById("retAddSearch");
-  box.oninput = () => {
-    const q = box.value.trim();
-    if (!q) { res.innerHTML = ""; return; }
-    const hits = state.products.filter((p) => tokensMatch(productText(p), q)).slice(0, 8);
-    res.innerHTML = hits.map((p) => `<div><button type="button" class="link-btn" data-xadd="${esc(p.sku)}">+ ${esc(p.name)}</button> <span class="sku">${esc(p.sku)} &middot; $${money(p.price)}</span></div>`).join("") || `<p class="hint">No items match.</p>`;
-  };
-  box.onkeydown = (e) => {
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    const q = box.value.trim();
-    const exact = q && state.products.find((p) => p.sku === q || (p.barcode && p.barcode === q));
-    const only = !exact && q ? state.products.filter((p) => tokensMatch(productText(p), q)) : [];
-    const hit = exact || (only.length === 1 ? only[0] : null);
-    if (hit) addExtra(hit);
-  };
-  const addExtra = (p) => {
-    const ex = extras.find((x) => x.sku === p.sku);
-    if (ex) ex.qty = r3(ex.qty + 1);
-    else extras.push({ sku: p.sku, name: p.name, price: Number(p.price) || 0, qty: 1, exempt: !!p.exempt, unit: p.unit || "", cost: p.cost || 0, cat: p.category });
-    box.value = ""; res.innerHTML = "";
-    drawExtras(); box.focus();
-  };
-  res.addEventListener("click", (e) => {
-    const sku = e.target.closest("[data-xadd]")?.dataset.xadd;
-    const p = sku && state.products.find((x) => x.sku === sku);
-    if (p) addExtra(p);
-  });
-  document.getElementById("retExtras").addEventListener("click", (e) => {
-    const i = e.target.closest("[data-xdel]")?.dataset.xdel;
-    if (i !== undefined) { extras.splice(Number(i), 1); drawExtras(); }
-  });
-  document.getElementById("retExtras").addEventListener("input", (e) => {
-    const t = e.target;
-    if (t.dataset.xq !== undefined) { const x = extras[Number(t.dataset.xq)]; x.qty = x.unit ? r3(Number(t.value) || 0) : Math.floor(Number(t.value) || 0); }
-    if (t.dataset.xp !== undefined) extras[Number(t.dataset.xp)].price = Math.max(0, Number(t.value) || 0);
-    preview();
-  });
-  form.addEventListener("input", (e) => { if (!e.target.closest("#retExtras")) preview(); });
-  document.getElementById("retExchange").onclick = () => {
-    const pk = picks(), ex = goodExtras();
-    if (!pk.length && !ex.length) return alert("Enter a quantity to return, or add an item, then click Exchange.");
-    if (paymentsOf(sale).some((x) => x.method === "On account")) return alert("This sale was charged to a customer account. Use Refund (or store credit) and then ring up the new items as a normal sale.");
-    if (!currentShift()) { closeModal(); switchView("drawer"); return alert("Open the cash drawer first, then start the exchange again."); }
-    if (cart.items.length && !confirm("The register has items on it. Clear them and start the exchange?")) return;
-    resetCart();
-    const ref = refundFor(sale, pk, ex);
-    cart.exchange = { receiptNo: sale.receiptNo, picks: pk.map((p) => ({ sku: p.line.sku, qty: p.qty })), extras: ex.map((x) => ({ ...x })), reason: "", credit: ref.refund };
-    if (sale.customerId && state.customers.some((c) => c.id === sale.customerId)) cart.customerId = sale.customerId;
-    cart.bin = sale.bin || ""; els.customerBin.value = cart.bin;
-    closeModal(); switchView("register"); renderCart(); els.skuSearch.focus();
-  };
+  const picks = () => lines.map((l, i) => ({ line: l, qty: Math.min(l.left, Math.max(0, (l.unit || !Number.isInteger(l.qty)) ? r3(Number(form.elements["q" + i].value) || 0) : Math.floor(Number(form.elements["q" + i].value) || 0))) })).filter((p) => p.qty > 0);
+  form.addEventListener("input", () => { document.getElementById("retPreview").textContent = `Refund $${money(picks().length ? refundFor(sale, picks()).refund : 0)}`; });
   form.onsubmit = (e) => {
     e.preventDefault();
-    const pk = picks(), ex = goodExtras();
-    if (!pk.length && !ex.length) return alert("Enter a quantity to return, or add an item.");
-    const toCredit = !!(form.elements.toCredit && form.elements.toCredit.checked);
-    const ref = refundFor(sale, pk, ex);
-    const ret = applyReturn(sale, pk, ex, "", { ref, toCredit });
+    const pk = picks();
+    if (!pk.length) return alert("Enter a quantity to return.");
+    const ref = refundFor(sale, pk);
+    const ret = { id: `R${Date.now()}`, at: new Date().toISOString(), by: session.name, reason: String(form.elements.reason.value).trim(),
+      lines: pk.map((p) => ({ sku: p.line.sku, name: p.line.name, price: p.line.price, qty: p.qty, exempt: !!p.line.exempt })), ...ref, pay: splitRefund(sale, ref.refund) };
+    if (form.elements.credit && form.elements.credit.checked) ret.pay = [{ method: "Store credit", amount: ref.refund }];
+    (sale.returns = sale.returns || []).push(ret);
+    if (window.Acct) Acct.onReturn(sale, ret);
+    ret.lines.forEach((l) => { const p = state.products.find((x) => x.sku === l.sku); if (p && !p.noTrack) p.stock = r3(p.stock + l.qty); });
+    audit("return", `${sale.receiptNo} refund $${money(ref.refund)} ${ret.reason}`);
     saveState(); closeModal(); renderSales(); renderProducts();
     els.printRoot.innerHTML = refundReceiptHTML(sale, ret);
     window.print();
   };
-  box.focus();
-}
-// Register > Return: pull up the sale by receipt number, customer or item, then return from it.
-function returnLookup() {
-  openModal(`
-    <h3>Customer return</h3>
-    <label>Find the sale<input type="search" id="retFind" placeholder="Receipt no., customer name, held name or item" autocomplete="off"></label>
-    <div id="retFindList" class="table-wrap"></div>
-    <div class="modal-actions"><button type="button" class="ghost" id="modalCancel">Cancel</button></div>`);
-  document.getElementById("modalCancel").onclick = closeModal;
-  const inp = document.getElementById("retFind"), list = document.getElementById("retFindList");
-  const draw = () => {
-    const words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = [...state.sales].reverse().filter((s) => !s.voided && words.every((w) => `${s.receiptNo} ${s.customerName} ${s.heldName || ""} ${s.bin || ""} ${s.items.map((i) => `${i.sku} ${i.name}`).join(" ")}`.toLowerCase().includes(w))).slice(0, 15);
-    list.innerHTML = rows.length ? `<table class="data-table"><tbody>${rows.map((s) => `<tr><td>${esc(s.receiptNo)}</td><td>${esc(new Date(s.at).toLocaleDateString("en-BS"))}</td><td>${esc(s.customerName)}${s.heldName && s.heldName !== s.customerName ? ` <span class="sku">(held as ${esc(s.heldName)})</span>` : ""}</td><td class="num">$${money(s.total)}</td><td><button type="button" class="link-btn" data-pick="${esc(s.receiptNo)}">Select</button></td></tr>`).join("")}</tbody></table>` : `<p class="hint">${state.sales.length ? "No sales match." : "No sales yet."}</p>`;
-  };
-  inp.oninput = draw;
-  list.addEventListener("click", (e) => {
-    const no = e.target.closest("[data-pick]")?.dataset.pick;
-    const s = no && state.sales.find((x) => x.receiptNo === no);
-    if (s) { closeModal(); returnForm(s); }
-  });
-  draw(); inp.focus();
 }
 function refundReceiptHTML(sale, ret) {
   const row = (a, b) => `<div class="row"><span>${a}</span><span>${b}</span></div>`;
@@ -2066,13 +1909,12 @@ function refundReceiptHTML(sale, ret) {
     ${row("Original receipt", esc(sale.receiptNo))}${row("Refund date", esc(new Date(ret.at).toLocaleString("en-BS")))}
     ${row("Processed by", esc(ret.by))}${row("Customer", esc(sale.customerName))}
     <hr class="dash" />
-    ${ret.lines.map((l) => row(`${l.qty} x ${esc(l.name)}${l.extra ? " *" : ""}`, "$" + money(lineAmounts({ qty: l.qty, price: l.price, exempt: l.exempt }).incVat))).join("")}
+    ${ret.lines.map((l) => row(`${l.qty} x ${esc(l.name)}`, "$" + money(lineAmounts({ qty: l.qty, price: l.price, exempt: l.exempt }).incVat))).join("")}
     <hr class="dash" />
     ${row("Refund ex VAT", "$" + money(ret.exVat))}${row("VAT refunded", "$" + money(ret.vat))}
     <div class="row bold"><span>REFUND TOTAL BSD</span><span>$${money(ret.refund)}</span></div>
-    ${(ret.pay || splitRefund(sale, ret.refund)).map((p) => row(p.method === "On account" ? "Taken off customer account" : p.method === "Store credit" ? "Kept as store credit" : p.method === "Exchange credit" ? "Applied to exchange sale " + esc(ret.exchangeFor || "") : "Refund via " + esc(p.method), "$" + money(p.amount))).join("")}
-    ${ret.lines.some((l) => l.extra) ? `<div class="tiny">* Not on the original receipt, refunded at the price shown.</div>` : ""}
-    ${ret.reason ? `<div class="tiny">Reason: ${esc(ret.reason)}</div>` : ""}
+    ${(ret.pay || splitRefund(sale, ret.refund)).map((p) => row("Refund via " + esc(p.method), "$" + money(p.amount))).join("")}
+    <div class="tiny">Reason: ${esc(ret.reason)}</div>
     <div class="tiny">Customer signature: ______________________</div>
   </article>`;
 }
@@ -2706,27 +2548,6 @@ document.getElementById("resetItemsBtn").onclick = () => {
   saveState(); renderCategories(); renderProducts(); renderInventory(); renderCart();
   alert(`Done. ${seed.length} items loaded.`);
 };
-// ---------- Clear test sales (start receipt numbers again at 1) ----------
-document.getElementById("clearTestSalesBtn").onclick = () => {
-  if (!isManager()) return;
-  const n = state.sales.length;
-  if (!confirm(`CLEAR ALL ${n} SALES AND START RECEIPT NUMBERS AT 1?\n\nUse this only to get rid of test sales. It removes every sale and return, puts the sold items back into stock, takes those sales off customer accounts, and the next receipt will be LP-00001.\n\nItems, customers, staff, bills, layaways and settings are kept. A backup file downloads first.`)) return;
-  if ((prompt("Type CLEAR to confirm:") || "").trim().toUpperCase() !== "CLEAR") return alert("Cancelled. Nothing was changed.");
-  document.getElementById("exportBackupBtn").click();
-  const nos = new Set(state.sales.map((s) => s.receiptNo));
-  state.sales.forEach((s) => {
-    const add = (sku, q) => { const p = state.products.find((x) => x.sku === sku); if (p && !p.noTrack) p.stock = r3(p.stock + q); };
-    if (!s.voided) s.items.forEach((i) => add(i.sku, i.qty));
-    (s.returns || []).forEach((r) => r.lines.forEach((l) => add(l.sku, -l.qty)));
-  });
-  state.sales = [];
-  state.seq = 1;
-  ["acctEntries", "ledger"].forEach((k) => { if (Array.isArray(state[k])) state[k] = state[k].filter((e) => !nos.has(e.sale)); });
-  cart.items = [];
-  audit("test sales cleared", `${n} sales removed, receipt numbers restarted`);
-  saveState(); renderProducts(); renderInventory(); renderCart();
-  alert(`Done. ${n} sales cleared. The next receipt is LP-00001.`);
-};
 // ---------- Recovery code ----------
 const REC_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function makeRecoveryCode() {
@@ -2978,7 +2799,7 @@ function paymentsOf(sale) {
 function newPayOf(sale, m) { return r2(paymentsOf(sale).filter((p) => p.method === m && !p.earlier).reduce((a, p) => a + p.amount, 0)); }
 function payOf(sale, m) { return r2(paymentsOf(sale).filter((p) => p.method === m).reduce((a, p) => a + p.amount, 0)); }
 function splitRefund(sale, amount) {
-  const pays = paymentsOf(sale).map((p) => (p.method === "Exchange credit" ? { ...p, method: "Cash" } : p));
+  const pays = paymentsOf(sale);
   const total = pays.reduce((a, p) => a + p.amount, 0) || 1;
   let left = r2(amount);
   return pays.map((p, i) => {
@@ -2997,7 +2818,7 @@ function payRowsHTML(sale) {
   if (p.length === 1 && p[0].method === "On account") return row("Charged to account", "$" + money(p[0].amount));
   if (p.length === 1 && !p[0].earlier && p[0].reference) return row("Tender", esc(p[0].method)) + row("Reference", esc(p[0].reference)) + row("Amount", "$" + money(p[0].amount));
   if (p.length === 1 && !p[0].earlier) return row("Tender", esc(p[0].method)) + row("Amount tendered", "$" + money(sale.tendered)) + row("Change", "$" + money(sale.change));
-  let out = p.map((x) => row(x.method === "Exchange credit" ? `Exchange credit (${esc(x.ref || "")})` : x.earlier ? `Layaway ${esc(x.method)}` : esc(x.method), "$" + money(x.amount))).join("");
+  let out = p.map((x) => row(x.earlier ? `Layaway ${esc(x.method)}` : esc(x.method), "$" + money(x.amount))).join("");
   const cash = p.find((x) => x.tendered !== undefined);
   if (cash) out += row("Cash tendered", "$" + money(cash.tendered)) + row("Change", "$" + money(cash.change));
   return out;
@@ -3047,7 +2868,7 @@ function renderDrawer() {
     html = `<h3>Drawer open since ${esc(fmt(sh.openedAt))} (${esc(sh.openedBy)})</h3>
       <div class="report-grid">${cell("Starting float", "$" + money(sh.float))}${cell("Cash sales (net of refunds)", "$" + money(x.sales))}${cell("Paid in", "$" + money(x.inn))}${cell("Paid out", "-$" + money(x.out))}${cell("Expected in drawer", "$" + money(x.expected))}</div>
       <div class="toolbar"><button id="moveBtn" class="ghost" type="button">Paid in / Paid out</button>${isManager() ? '<button id="noSaleBtn" class="ghost" type="button">No sale / open drawer</button>' : ""}<button id="closeDrawerBtn" class="primary" type="button">Close drawer</button></div>
-      ${sh.moves.length ? `<ul>${sh.moves.map((m) => `<li>${esc(new Date(m.at).toLocaleTimeString("en-BS"))} ${m.amount > 0 ? "Paid in" : "Paid out"} $${money(Math.abs(m.amount))}${m.reason ? ": " + esc(m.reason) : ""} (${esc(m.by)})</li>`).join("")}</ul>` : ""}`;
+      ${sh.moves.length ? `<ul>${sh.moves.map((m) => `<li>${esc(new Date(m.at).toLocaleTimeString("en-BS"))} ${m.amount > 0 ? "Paid in" : "Paid out"} $${money(Math.abs(m.amount))}: ${esc(m.reason)} (${esc(m.by)})</li>`).join("")}</ul>` : ""}`;
   }
   const closed = state.shifts.filter((x) => x.closedAt).slice(-15).reverse();
   if (isManager() && closed.length) {
@@ -3083,21 +2904,22 @@ document.getElementById("drawerPanel").addEventListener("click", (e) => {
     saveState(); renderDrawer();
   } else if (t.id === "noSaleBtn") {
     if (!isManager()) return;
-    if (!confirm("Open the drawer with no sale?")) return;
-    const why = "";
+    const why = (prompt("Reason for opening the drawer (no sale):", "") || "").trim();
+    if (!why) return;
     openDrawer(true).then((ok) => { if (ok) { audit("drawer opened (no sale)", why); saveState(); } });
   } else if (t.id === "moveBtn") {
     openModal(`<h3>Paid in / Paid out</h3><form class="stack-form" id="moveForm">
       <label>Type<select name="kind"><option value="out">Paid out (cash taken from drawer)</option><option value="in">Paid in (cash added)</option></select></label>
       <label>Amount<input name="amount" type="number" min="0.01" step="0.01" required></label>
+      <label>Reason<input name="reason" required placeholder="e.g. lunch run, supplier COD, bank drop"></label>
       <div class="modal-actions"><button type="button" class="ghost" id="modalCancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>`);
     document.getElementById("modalCancel").onclick = closeModal;
     document.getElementById("moveForm").onsubmit = (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
       const amt = r2(fd.get("amount")) * (fd.get("kind") === "out" ? -1 : 1);
-      currentShift().moves.push({ at: new Date().toISOString(), by: session.name, amount: amt, reason: "" });
-      audit(amt < 0 ? "drawer paid out" : "drawer paid in", `$${money(Math.abs(amt))}`);
+      currentShift().moves.push({ at: new Date().toISOString(), by: session.name, amount: amt, reason: String(fd.get("reason")).trim() });
+      audit(amt < 0 ? "drawer paid out" : "drawer paid in", `$${money(Math.abs(amt))} ${fd.get("reason")}`);
       saveState(); closeModal(); renderDrawer();
     };
   } else if (t.id === "closeDrawerBtn") {
@@ -3311,7 +3133,6 @@ function postDelivery() {
   audit("delivery received", `${rcvDraft.supplier || "?"} ${rcvDraft.ref || ""}: ${rcvDraft.lines.length} lines, $${money(total)}`);
   rcvDraft.lines = []; rcvDraft.supplier = ""; rcvDraft.ref = ""; rcvDraft.freight = ""; rcvDraft.vat = ""; rcvDraft.paidBy = "";
   saveState(); renderReceiveTab(); renderInventory(); renderProducts();
-  if (bill) alert(`Delivery posted. Supplier bill ${bill.id} entered ($${money(bill.ex + bill.vat)}${bill.paidOn ? ", paid" : ", not paid yet"}). You can see it in Accounting > Bills.`);
 }
 
 let lowLevel = 5, lowDept = "All";
@@ -3514,6 +3335,7 @@ function layawayCancelForm(l) {
     <div class="change-due">Paid so far $${money(paid)}</div>
     <label>Cancellation fee kept<input name="fee" type="number" min="0" max="${paid}" step="0.01" value="${money(fee0)}"></label>
     <div class="change-due" id="layRefund">Refund $${money(paid - fee0)}</div>
+    <label>Reason<input name="reason" required></label>
     <p class="hint">The refund goes back the way it was paid. The items return to stock.</p>
     <div class="modal-actions"><button type="button" class="ghost" id="modalCancel">Back</button><button class="primary" type="submit">Cancel layaway</button></div></form>`);
   document.getElementById("modalCancel").onclick = closeModal;
@@ -3523,7 +3345,7 @@ function layawayCancelForm(l) {
     e.preventDefault();
     const fee = Math.min(paid, Math.max(0, r2(f.elements.fee.value))), refund = r2(paid - fee);
     const pay = refund > 0 ? splitRefund({ payments: l.payments, total: paid, tender: "" }, refund) : [];
-    l.cancel = { at: new Date().toISOString(), by: session.name, fee, refund, reason: "", pay };
+    l.cancel = { at: new Date().toISOString(), by: session.name, fee, refund, reason: String(f.elements.reason.value).trim(), pay };
     l.status = "cancelled";
     l.items.forEach((line) => { const p = state.products.find((x) => x.sku === line.sku); if (p && !p.noTrack) p.stock = r3(p.stock + line.qty); });
     audit("layaway cancelled", `${l.no} refund $${money(refund)} fee $${money(fee)}`);
@@ -3608,9 +3430,9 @@ function repFacts(from, to) {
   const inR = (iso) => { const d = dayStr(iso); return d >= from && d <= to; };
   const out = [];
   const mk = (sale, l, sign, at) => {
-    const src = (!l.extra && sale.items.find((x) => x.sku === l.sku)) || l;
+    const src = sale.items.find((x) => x.sku === l.sku) || l;
     const p = state.products.find((x) => x.sku === l.sku);
-    const a = lineAmounts(l), g = sale.subtotal + sale.vat, ratio = (l.extra ? 1 : (g > 0 ? sale.total / g : 1)) * sign;
+    const a = lineAmounts(l), g = sale.subtotal + sale.vat, ratio = (g > 0 ? sale.total / g : 1) * sign;
     out.push({ at, sign, sku: l.sku, name: l.name, cat: src.cat || p?.category || "Unknown", qty: l.qty * sign, ex: a.exVat * ratio, vat: a.vat * ratio, exempt: !!l.exempt, cost: (src.cost ?? p?.cost ?? 0) * l.qty * sign, noCost: (src.cost ?? p?.cost ?? 0) === 0 });
   };
   state.sales.forEach((sl) => {
@@ -3725,10 +3547,3 @@ document.getElementById("repPreset").onchange = (e) => { if (e.target.value !== 
 document.getElementById("repCsv").onclick = repCsv;
 document.getElementById("repPrint").onclick = repPrint;
 autoSignIn();
-
-// ---------- Import from QuickBooks buttons (the work is in qb-import.js) ----------
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("[data-qb-open]")) return;
-  if (window.PosQbImport) window.PosQbImport.open();
-  else alert("qb-import.js is missing. Copy it next to app.js (it is in the app folder of the install download), then reopen the POS.");
-});
