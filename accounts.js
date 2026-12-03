@@ -281,16 +281,15 @@
       <p class="hint">Use this to fix a mistake. It adds a new line; nothing is erased. Type a plus amount to add to what they owe, a minus amount to take it off.</p>
       <form class="stack-form" id="adjForm">
         <label>Amount ($, + or -)<input name="amount" type="number" step="0.01" required></label>
-        <label>Why (required)<input name="note" maxlength="200" required></label>
         <div class="modal-actions"><button type="button" class="ghost" id="adjBack">Back</button><button class="primary" type="submit">Save adjustment</button></div>
       </form>`);
     $("adjBack").onclick = back(id);
     $("adjForm").onsubmit = (e) => {
       e.preventDefault();
-      const amt = r2(e.target.elements.amount.value), note = e.target.elements.note.value.trim();
-      if (!amt || !note) return alert("Type the amount and the reason.");
+      const amt = r2(e.target.elements.amount.value), note = "";
+      if (!amt) return alert("Type the amount.");
       post({ custId: id, kind: "adjust", amount: amt, note });
-      audit("account adjusted", `${a.name} ${amt > 0 ? "+" : "-"}$${money(Math.abs(amt))} ${note}`);
+      audit("account adjusted", `${a.name} ${amt > 0 ? "+" : "-"}$${money(Math.abs(amt))}`);
       saveState(); renderCustomers(); openAccount(id);
     };
   }

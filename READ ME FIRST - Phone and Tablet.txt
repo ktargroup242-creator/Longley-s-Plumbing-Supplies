@@ -129,3 +129,11 @@ Accounting
 * Accounting > Bills owed: unpaid bills by supplier, aged 0-30 / 31-60 / 61-90 / 91-120 / over 120 days from the bill date.
 * Bills are now voided, never deleted. A reason is required; the bill stays on record marked VOID and stops counting
   ("Show voided" lists them). The same supplier invoice number cannot be entered twice while the first is active.
+
+NEW IN THIS UPDATE
+Returns: Register > Return. Search the receipt by number, customer or item, tick what is coming back,
+  and use "Add an item that is not on this receipt" for anything else the customer brings in. Refund goes back the way it was paid
+  (or keep it as store credit for a named customer).
+Exchange: in the Return screen tick what is coming back and click Exchange. The refund becomes credit on the register;
+  ring up the new items and take only the difference (or refund the leftover). Exchanges can't be charged to an account or voided.
+To update the phones: upload these files to GitHub Pages, then open the app once with internet and reload it.

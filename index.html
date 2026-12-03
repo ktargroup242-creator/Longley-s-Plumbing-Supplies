@@ -94,6 +94,7 @@
               <div class="ticket-actions">
                 <button id="holdBtn" type="button">Hold</button>
                 <button id="recallBtn" type="button">Recall</button>
+                <button id="returnBtn" type="button">Return</button>
                 <button id="quoteBtn" type="button">Quote</button>
                 <button id="layawayBtn" type="button">Layaway</button>
                 <button id="clearBtn" type="button" class="danger">Clear</button>
@@ -119,6 +120,7 @@
               </table>
             </div>
             <div id="emptyCart" class="empty-cart">No items on this ticket. Search or tap a product to begin.</div>
+            <div id="exchangeBar" class="hidden" style="margin:6px 0;padding:8px 10px;border:1px solid #1c7c54;border-radius:6px;background:#e8f5ee;color:#0f3d2a;font-size:13px"></div>
             <div class="totals">
               <div><span>Subtotal (ex VAT)</span><strong id="subtotalEl">$0.00</strong></div>
               <div><span>Bahamas VAT (10%)</span><strong id="vatEl">$0.00</strong></div>
@@ -283,6 +285,7 @@
             <label class="ghost file-btn">Import backup<input id="importBackupInput" type="file" accept="application/json" hidden></label>
             <button id="exportSalesBtn" class="ghost" type="button">Sales CSV</button>
             <button id="exportItemsBtn" class="ghost" type="button">Inventory CSV</button>
+            <button id="clearTestSalesBtn" class="ghost danger" type="button" data-role="manager">Clear test sales</button>
           </div>
 
           <h2>Activity log</h2>
